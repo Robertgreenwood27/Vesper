@@ -53,17 +53,18 @@ export class SilkRenderer {
     }
   }
 
-  update(camera: THREE.Camera): void {
+  /** `eye` is the world-space viewpoint the ribbons turn to face. */
+  update(eye: THREE.Vector3, widthScale = 1): void {
     const store = this.network.particles;
-    const { x, y, z } = camera.position;
+    const { x, y, z } = eye;
     for (let i = 0; i < this.glows.length; i += 1) {
       // Real silk is microns wide and read almost entirely as caught light, so
       // the ribbons stay near the one-pixel floor: a whisper of halo around a
       // bright hairline core. Interaction picking is screen-space and does not
       // depend on these widths. The tiny camera offset keeps the core ribbon
       // from z-fighting its glow.
-      this.glows[i].update(store, 0.0036, x, y, z, 0);
-      this.cores[i].update(store, 0.0007, x, y, z, 0.001);
+      this.glows[i].update(store, 0.0036 * widthScale, x, y, z, 0);
+      this.cores[i].update(store, 0.0007 * widthScale, x, y, z, 0.001);
     }
   }
 

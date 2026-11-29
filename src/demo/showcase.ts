@@ -28,6 +28,7 @@ import { RigDiagnostics } from "./RigDiagnostics";
 import { SilkRenderer } from "./SilkRenderer";
 import { SpiderDroppingSystem } from "./SpiderDroppingSystem";
 import { VestigeJamExperience } from "./VestigeJamExperience";
+import { VesperXR, type XRMode } from "./xr/VesperXR";
 import {
   isGroomableLegId,
   SpiderGroomingSystem,
@@ -715,6 +716,8 @@ function buildMeshLid(): THREE.Group {
   return lid;
 }
 
+let glassWall: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshStandardMaterial> | null = null;
+
 function buildEnclosure(): void {
   // The glass wall, rendered inside-out: from outside the cylinder the camera
   // sees straight through the near side, while the far side reads as the curved
@@ -739,6 +742,7 @@ function buildEnclosure(): void {
   glass.position.set(enclosure.centerX, enclosure.height / 2, enclosure.centerZ);
   glass.receiveShadow = true;
   scene.add(glass);
+  glassWall = glass;
 
   // A subtle near-side sheen catches motion and highlights without hiding the
   // spider. The opaque BackSide mesh above remains the dark far wall.
@@ -2007,6 +2011,7 @@ function finishMothMeal(): void {
 }
 
 const footfallDirection = new THREE.Vector3();
+const footfallWorld = new THREE.Vector3();
 
 /**
  * A footfall pressed into the silk. Each landing tugs the strand a little way
@@ -2018,6 +2023,10 @@ const footfallDirection = new THREE.Vector3();
 function pressFootfall(address: { strandId: string; t: number }): void {
   const strand = web.network.strands.get(address.strandId);
   if (!strand || !loadedRig) return;
+  if (xr?.presenting) {
+    traversal.getWorldPosition(address, footfallWorld);
+    xr.footfall(footfallWorld);
+  }
   const count = strand.particleIndices.length;
   const center = Math.max(1, Math.min(count - 2, Math.round(address.t * (count - 1))));
   loadedRig.rootObject.getWorldPosition(petWorldPosition);
@@ -2773,7 +2782,12 @@ function brushSilk(pick: SilkPick, dx: number, dy: number): void {
     .addScaledVector(brushBasisX, dx)
     .addScaledVector(brushBasisY, -dy)
     .normalize();
+  brushSilkAlong(pick, brushDirection, strength);
+}
 
+/** The world-space half of a brush: shared by a dragged pointer and a hand in the headset. */
+function brushSilkAlong(pick: SilkPick, direction: THREE.Vector3, strength: number): void {
+  if (direction !== brushDirection) brushDirection.copy(direction).normalize();
   const store = web.network.particles;
   const radius = 0.34;
   const radiusSq = radius * radius;
@@ -2937,6 +2951,18 @@ function updateWebSense(dt: number): void {
   if (decision.response !== "retreat") pendingCalmResponseAt = habitatTime;
   webDisturbance = 0;
   nextTouchResponseAt = habitatTime + 16 + Math.random() * 26;
+}
+
+function suggestDestinationAt(target: THREE.Vector3): boolean {
+  if (!choreographer) return false;
+  trackEngagement("strand_destination_chosen");
+  choreographer.setIntent({
+    kind: "travel",
+    to: { kind: "world", position: target, maximumSnapDistance: 0.5 },
+  });
+  lastUserAction = habitatTime;
+  setPetMode("wandering", `${memory.name} accepts the suggestion, but chooses every step herself.`, "following your signal");
+  return true;
 }
 
 function suggestDestination(event: PointerEvent): void {
@@ -3584,6 +3610,155 @@ function updateAtmosphere(dt: number): void {
   }
 }
 
+// --- Headset -----------------------------------------------------------------
+// The jar was always built in honest units, so a headset needs no rescaling to
+// put you inside it: one unit is a metre, and you are bug-sized.
+
+const lightsButton = document.querySelector<HTMLButtonElement>("[data-action='lights']");
+const savedFog = scene.fog;
+let xr: VesperXR | null = null;
+const keeperProbe = new THREE.Vector3();
+
+function isFreeToNotice(): boolean {
+  return Boolean(choreographer) && !moth && (
+    petMode === "watching" ||
+    petMode === "resting" ||
+    petMode === "listening" ||
+    petMode === "wandering"
+  );
+}
+
+/**
+ * She can't see you — widows barely see anything — but a body your size
+ * standing on her substrate is loud through every anchor line. Now and then
+ * she turns toward the silk nearest you; if none is near, she simply goes still.
+ */
+function noticeKeeper(head: THREE.Vector3): void {
+  if (!isFreeToNotice() || habitatTime - lastUserAction < 6) return;
+  const store = web.network.particles;
+  let best = -1;
+  let bestDistanceSq = 2.6 * 2.6;
+  for (let i = 0; i < store.count; i += 1) {
+    keeperProbe.set(store.positions[i * 3], store.positions[i * 3 + 1], store.positions[i * 3 + 2]);
+    const distanceSq = keeperProbe.distanceToSquared(head);
+    if (distanceSq < bestDistanceSq) {
+      bestDistanceSq = distanceSq;
+      best = i;
+    }
+  }
+  if (best >= 0) {
+    keeperProbe.set(store.positions[best * 3], store.positions[best * 3 + 1], store.positions[best * 3 + 2]);
+    choreographer?.setIntent({ kind: "attend", at: keeperProbe.clone() });
+    setPetMode("listening", `${memory.name} turns, slowly, toward the strand nearest you.`, "sensing you");
+  } else {
+    choreographer?.setIntent({ kind: "freeze" });
+    setPetMode("listening", `${memory.name} goes still. Something large is in the jar with her.`, "feeling you through the anchors");
+  }
+}
+
+function setHeadsetPresentation(active: boolean, mode: XRMode | null): void {
+  habitat.classList.toggle("in-headset", active);
+  controls.enabled = !active && !followSpider && !jamCamera.cinematic && !jamCamera.returning;
+  const glassMaterial = glassWall?.material;
+  if (active) {
+    // From inside, the far wall is everywhere you look. Let it be glass.
+    if (glassMaterial) {
+      glassMaterial.transparent = true;
+      glassMaterial.opacity = mode === "ar" ? 0.3 : 0.5;
+      glassMaterial.depthWrite = false;
+      glassMaterial.needsUpdate = true;
+    }
+    if (mode === "ar") {
+      scene.fog = null;
+      renderer.setClearColor(0x000000, 0);
+    }
+    setStatus(mode === "ar"
+      ? `${memory.name}'s jar is on your desk now. Look closely.`
+      : `You are the size of a moth. ${memory.name} is enormous.`);
+  } else {
+    if (glassMaterial) {
+      glassMaterial.transparent = false;
+      glassMaterial.opacity = 1;
+      glassMaterial.depthWrite = true;
+      glassMaterial.needsUpdate = true;
+    }
+    scene.fog = savedFog;
+    renderer.setClearColor(0x050504, 1);
+    // Force the next resize to rebuild the drawing buffer and aspect.
+    viewportWidth = 0;
+    viewportHeight = 0;
+    previous = performance.now();
+    accumulator = 0;
+  }
+}
+
+function createHeadset(): VesperXR {
+  return new VesperXR({
+    renderer,
+    scene,
+    camera,
+    enclosure,
+    particles: web.network.particles,
+    strands: web.network.strandList,
+    floorAt: (x, z) => substrateHeight(x - enclosure.centerX, z - enclosure.centerZ),
+    spiderPosition: (out) => {
+      if (!loadedRig) return false;
+      loadedRig.rootObject.getWorldPosition(out);
+      return true;
+    },
+    suggestDestination: (point) => {
+      suggestDestinationAt(point);
+    },
+    strum: (particle, point, direction, strength) => {
+      activeGesture ??= { energy: 0, startedAt: habitatTime, brushes: 0, strandId: null, t: 0.5 };
+      trackEngagement("web_touched");
+      brushSilkAlong({ particle, world: point }, direction, strength);
+      lastUserAction = habitatTime;
+    },
+    endStrum: () => finishGesture(),
+    offerMoth: () => offerMoth("keeper"),
+    callHer: () => signalOnWeb(),
+    toggleLight: () => {
+      if (lightsButton) toggleLights(lightsButton);
+    },
+    keeperNoticed: (head) => noticeKeeper(head),
+    eyeArrived: () => {
+      // She doesn't know what it is either. She's not taking chances.
+      if (!isFreeToNotice()) return;
+      choreographer?.setIntent({ kind: "freeze" });
+      setPetMode("listening", `${memory.name} flattens against the silk. Something outside the glass is looking in.`, "holding very still");
+    },
+    status: () => ({
+      name: memory.name,
+      state: stateLabel.textContent ?? "",
+      activity: activityLabel.textContent ?? "",
+    }),
+    onSessionChange: setHeadsetPresentation,
+  });
+}
+
+void VesperXR.supported().then(({ vr, ar }) => {
+  if (!vr) return;
+  xr = createHeadset();
+  document.querySelectorAll<HTMLButtonElement>("[data-xr]").forEach((button) => {
+    const mode = button.dataset.xr as XRMode;
+    // Phones can do AR without a headset; only offer passthrough beside VR.
+    if (mode === "ar" && !ar) return;
+    button.hidden = false;
+    button.addEventListener("click", () => {
+      if (!xr) return;
+      if (xr.presenting) {
+        xr.stop();
+        return;
+      }
+      xr.start(mode).catch((error: unknown) => {
+        console.error(error);
+        setStatus("The headset didn't answer. Try again in a moment.");
+      });
+    });
+  });
+});
+
 // --- Loop --------------------------------------------------------------------
 
 let viewportWidth = 0;
@@ -3632,7 +3807,9 @@ function applyAdaptiveQuality(level: AdaptiveQualityLevel): void {
 }
 
 function frame(now: number): void {
-  const qualityDecision = adaptiveQuality.observe(now, document.hidden);
+  const inHeadset = xr?.presenting ?? false;
+  // The headset sets its own resolution and pace; desktop tuning stays out of it.
+  const qualityDecision = inHeadset ? null : adaptiveQuality.observe(now, document.hidden);
   if (qualityDecision) applyAdaptiveQuality(qualityDecision.level);
 
   const realDelta = Math.min((now - previous) / 1000, MAX_FRAME_DELTA);
@@ -3748,6 +3925,13 @@ function frame(now: number): void {
     });
   }
 
+  if (inHeadset) {
+    xr!.update(delta);
+    silk.update(xr!.eyePosition, xr!.silkWidthScale);
+    renderer.render(scene, camera);
+    return;
+  }
+
   resize();
   const jamCameraOwnsFrame = updateJamCamera(delta);
   if (!jamCameraOwnsFrame && followSpider && loadedRig) {
@@ -3758,13 +3942,14 @@ function frame(now: number): void {
     camera.lookAt(controls.target);
   }
   controls.update();
-  silk.update(camera);
+  silk.update(camera.position);
   rigDiagnostics?.update(now);
   renderer.render(scene, camera);
-  requestAnimationFrame(frame);
 }
 
-requestAnimationFrame(frame);
+// setAnimationLoop rather than requestAnimationFrame: it is the same loop on a
+// screen, and the only loop a headset will drive.
+renderer.setAnimationLoop(frame);
 
 updateHud();
 window.addEventListener("beforeunload", saveMemory);

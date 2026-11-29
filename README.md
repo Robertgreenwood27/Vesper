@@ -34,6 +34,34 @@ Phone controls:
 - Open the **Info** and **Care** tabs only when you need them. Their state is
   remembered, and closing both leaves an unobstructed habitat view.
 
+## Step inside the jar (Meta Quest 3)
+
+The habitat was always modelled in honest units — her legspan is 1.63 of them
+and the jar is built around her — so in a headset one unit is one metre and you
+are roughly moth-sized, standing on the substrate with the web overhead.
+
+Open the deployed site in the Quest browser and press **Enter the jar** (VR) or
+**On your desk** (passthrough). WebXR needs HTTPS, so use the Vercel URL rather
+than a LAN dev server.
+
+| Control | What it does |
+| --- | --- |
+| Left stick | walk |
+| Right stick ←/→ | snap turn |
+| Right stick ↑/↓ | float up/down (you hang from your own silk line) |
+| Right stick click | step through the air to where you can see her face |
+| Trigger | point at silk and release: suggest a destination |
+| Touch silk with a hand | strum it — each strand plays a note, and she feels it |
+| Grip | grab the world and pull yourself (or the jar) around |
+| A / B | offer a moth / call her with a pluck |
+| X | red observation lamp |
+| Y | grow back to keeper size (the jar lands on a desk), or shrink back in |
+
+Hand tracking works too: pinch to point, and touch the silk with a fingertip.
+A small panel above your left wrist shows her state and these controls.
+
+## Interactions
+
 ## Interactions
 
 - Click a strand to suggest a destination.
@@ -99,6 +127,7 @@ Review URLs:
 - `?clear=1` - clear dry daytime light
 - `?dew=1` - the original silk-only dew treatment
 - `?firefly=1` - the original nocturnal visitor
+- `?eye=1` - in the headset, bring the two headset-only visitors early
 - `?weather=0` - disable the live Open-Meteo request (forced review effects
   can still be combined with it)
 
