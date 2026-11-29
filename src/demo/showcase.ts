@@ -1207,7 +1207,8 @@ const vestigeJam = new VestigeJamExperience({
   describe: setStatus,
   onStart: () => {
     lastUserAction = habitatTime;
-    beginJamCamera();
+    // In the headset you are the camera; the cinematic orbit stays out of it.
+    if (!xr?.presenting) beginJamCamera();
     if (moth) return;
     choreographer?.setIntent({ kind: "rest" });
     setPetMode(
@@ -1231,11 +1232,15 @@ const vestigeJam = new VestigeJamExperience({
     const particle = strand.particleIndices[localIndex];
     web.network.particles.previousPositions[particle * 3 + 2] -=
       (0.05 + strength * 0.14) * FIXED_TIME_STEP;
+    if (xr?.presenting) {
+      xr.beat(strength);
+      shakeSilkAround(xr.eyePosition, strength);
+    }
   },
   onStop: (reason) => {
     lastUserAction = habitatTime;
     activityDeadline = habitatTime + 8;
-    endJamCamera();
+    if (jamCamera.engaged) endJamCamera();
     if (moth) return;
     choreographer?.setIntent({ kind: "rest" });
     const note = reason === "ended"
@@ -3684,11 +3689,35 @@ function setHeadsetPresentation(active: boolean, mode: XRMode | null): void {
     }
     scene.fog = savedFog;
     renderer.setClearColor(0x050504, 1);
+    silk.setStorm(0, 0, 0);
     // Force the next resize to rebuild the drawing buffer and aspect.
     viewportWidth = 0;
     viewportHeight = 0;
     previous = performance.now();
     accumulator = 0;
+  }
+}
+
+const shakeProbe = new THREE.Vector3();
+
+/**
+ * From inside, the drums should move the silk you're standing among, not only
+ * the strand under her. Each hit kicks a handful of nearby particles sideways
+ * — enough to see the strands around you jump on the beat.
+ */
+function shakeSilkAround(head: THREE.Vector3, strength: number): void {
+  if (strength < 0.3) return;
+  const store = web.network.particles;
+  const radiusSq = 5 * 5;
+  const kick = (0.04 + strength * 0.16) * FIXED_TIME_STEP;
+  for (let i = 0; i < store.count; i += 1) {
+    if (Math.random() > 0.22) continue;
+    shakeProbe.set(store.positions[i * 3], store.positions[i * 3 + 1], store.positions[i * 3 + 2]);
+    if (shakeProbe.distanceToSquared(head) > radiusSq) continue;
+    if (store.inverseMasses[i] === 0) continue; // anchors stay put
+    store.previousPositions[i * 3] -= (Math.random() - 0.5) * 2 * kick;
+    store.previousPositions[i * 3 + 1] -= (Math.random() - 0.5) * 2 * kick;
+    store.previousPositions[i * 3 + 2] -= (Math.random() - 0.5) * 2 * kick;
   }
 }
 
@@ -3733,6 +3762,16 @@ function createHeadset(): VesperXR {
       state: stateLabel.textContent ?? "",
       activity: activityLabel.textContent ?? "",
     }),
+    jam: () => ({
+      active: vestigeJam.active,
+      time: vestigeJam.timeLabel,
+      mix: vestigeJam.lightMix,
+    }),
+    startJam: () => {
+      vestigeJam.prepare();
+      void vestigeJam.start();
+    },
+    stopJam: () => vestigeJam.stop(),
     onSessionChange: setHeadsetPresentation,
   });
 }
@@ -3751,6 +3790,9 @@ void VesperXR.supported().then(({ vr, ar }) => {
         xr.stop();
         return;
       }
+      // Warm the song while the click still counts as a gesture, so it can
+      // start later from a controller button inside the headset.
+      vestigeJam.prepare();
       xr.start(mode).catch((error: unknown) => {
         console.error(error);
         setStatus("The headset didn't answer. Try again in a moment.");
@@ -3927,6 +3969,7 @@ function frame(now: number): void {
 
   if (inHeadset) {
     xr!.update(delta);
+    silk.setStorm(vestigeJam.lightMix, vestigeJam.pulseLevel, vestigeJam.flashLevel);
     silk.update(xr!.eyePosition, xr!.silkWidthScale);
     renderer.render(scene, camera);
     return;

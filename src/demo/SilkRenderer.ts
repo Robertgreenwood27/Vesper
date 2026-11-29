@@ -68,6 +68,23 @@ export class SilkRenderer {
     }
   }
 
+  private readonly baseGlow = new THREE.Color(0.3, 0.42, 0.58);
+  private readonly baseCore = new THREE.Color(0.8, 0.87, 1);
+  private readonly jamGlow = new THREE.Color(0.62, 0.22, 1);
+  private readonly jamCore = new THREE.Color(0.93, 0.72, 1);
+
+  /**
+   * Lets the silk carry the storm. Off by default and only driven from inside
+   * the headset, where you're standing in the strands rather than looking at
+   * them, so the web itself becomes the light show around you.
+   */
+  setStorm(mix: number, pulse: number, flash: number): void {
+    this.glowMaterial.color.copy(this.baseGlow).lerp(this.jamGlow, mix);
+    this.coreMaterial.color.copy(this.baseCore).lerp(this.jamCore, mix);
+    this.glowMaterial.opacity = 0.055 + mix * (0.03 + pulse * 0.16 + flash * 0.1);
+    this.coreMaterial.opacity = 0.5 + mix * (pulse * 0.35 + flash * 0.15);
+  }
+
   dispose(): void {
     for (const ribbon of [...this.glows, ...this.cores]) {
       ribbon.dispose();

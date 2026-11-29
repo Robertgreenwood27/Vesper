@@ -56,6 +56,12 @@ than a LAN dev server.
 | A / B | offer a moth / call her with a pluck |
 | X | red observation lamp |
 | Y | grow back to keeper size (the jar lands on a desk), or shrink back in |
+| Left stick click | jam out to Vestige from inside (click twice: it has flashing lights) |
+
+During Vestige in the headset, the silk around you turns violet and pulses on
+the drums, the strands near you jump on every hit, the controllers thump in
+your hands, and hard hits throw rings of sparks off the substrate while embers
+drift up through the web.
 
 Hand tracking works too: pinch to point, and touch the silk with a fingertip.
 A small panel above your left wrist shows her state and these controls.

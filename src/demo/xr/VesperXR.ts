@@ -3,7 +3,7 @@ import { XRControllerModelFactory } from "three/examples/jsm/webxr/XRControllerM
 import { XRHandModelFactory } from "three/examples/jsm/webxr/XRHandModelFactory.js";
 import type { EnclosureLayout } from "../../web/enclosureLayout";
 import { XRAudio } from "./XRAudio";
-import { HandWisp, KeeperEye } from "./XRSurprises";
+import { HandWisp, JamSparks, KeeperEye } from "./XRSurprises";
 
 /**
  * Step inside the jar.
@@ -50,6 +50,10 @@ export interface VesperXRHost {
   /** Something is looking in through the glass. */
   eyeArrived(): void;
   status(): { name: string; state: string; activity: string };
+  /** Vestige: whether it's playing, where in the song, and how lit the room is. */
+  jam(): { active: boolean; time: string; mix: number };
+  startJam(): void;
+  stopJam(): void;
   onSessionChange(active: boolean, mode: XRMode | null): void;
 }
 
@@ -96,6 +100,9 @@ export class VesperXR {
   private readonly panelTexture: THREE.CanvasTexture;
   readonly eye: KeeperEye;
   readonly wisp: HandWisp;
+  private readonly sparks: JamSparks;
+  /** Set by the first press: the second one, soon after, starts the storm. */
+  private jamConfirmUntil = 0;
   private readonly strandLength01: number[] = [];
   private readonly savedCamera = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() };
   private framesInSession = 0;
@@ -267,6 +274,7 @@ export class VesperXR {
       this.host.eyeArrived();
     };
     this.wisp = new HandWisp(scene, soon ? 3 : 35 + Math.random() * 20);
+    this.sparks = new JamSparks(scene);
     if (soon) (window as unknown as { __vesperXR: VesperXR }).__vesperXR = this;
   }
 
@@ -354,6 +362,35 @@ export class VesperXR {
     this.host.onSessionChange(false, null);
   }
 
+  /**
+   * Left stick click. Vestige comes with strobing light, so the first press
+   * only warns on the wrist; a second press within a few seconds starts it.
+   */
+  toggleJam(): void {
+    if (this.host.jam().active) {
+      this.host.stopJam();
+      this.jamConfirmUntil = 0;
+    } else if (this.time < this.jamConfirmUntil) {
+      this.jamConfirmUntil = 0;
+      this.host.startJam();
+    } else {
+      this.jamConfirmUntil = this.time + 5;
+    }
+    this.panelTimer = 0;
+  }
+
+  /** A drum hit: felt in both hands, and thrown off the floor as sparks. */
+  beat(strength: number): void {
+    if (!this.session) return;
+    if (strength >= 0.3) {
+      for (const hand of this.hands) this.pulse(hand, Math.min(1, 0.2 + strength * 0.7), 30 + strength * 40);
+    }
+    if (strength >= 0.55) {
+      const feet = this.v1.set(this.head.x, this.dolly.position.y, this.head.z);
+      this.sparks.burst(feet, strength, this.scale);
+    }
+  }
+
   /** Her feet landing. Felt in your hands if you're near — or touching her silk. */
   footfall(at: THREE.Vector3): void {
     if (!this.session) return;
@@ -399,6 +436,9 @@ export class VesperXR {
     this.eye.update(dt, this.head, this.headForward, tiny && this.mode === "vr");
     const leftTouch = this.hands[0].hasTouch ? this.hands[0].touch : null;
     this.wisp.update(dt, leftTouch, this.v3.set(this.head.x, this.host.enclosure.height - 1, this.head.z), this.scale, tiny);
+
+    const jam = this.host.jam();
+    this.sparks.update(dt, this.head, this.scale, jam.mix);
 
     this.noticeIn -= dt;
     if (this.noticeIn <= 0 && tiny) {
@@ -577,6 +617,7 @@ export class VesperXR {
       } else {
         if (edge(4)) this.host.toggleLight(); // X
         if (edge(5)) this.toggleSize(); // Y
+        if (edge(3)) this.toggleJam(); // stick click
         if ((Math.abs(sx) > 0.12 || Math.abs(sy) > 0.12) && !this.transition) {
           const forward = this.v1.copy(this.headForward);
           forward.y = 0;
@@ -805,12 +846,28 @@ export class VesperXR {
     ctx.font = "italic 26px ui-serif, Georgia, serif";
     ctx.fillText(activity, 30, 136);
 
+    const jam = this.host.jam();
+    if (jam.active || this.time < this.jamConfirmUntil) {
+      ctx.fillStyle = "rgba(152, 43, 255, 0.28)";
+      roundRect(ctx, 18, 156, w - 36, 52, 14);
+      ctx.fill();
+      ctx.fillStyle = "#f0d8ff";
+      ctx.font = "600 24px ui-monospace, monospace";
+      ctx.fillText(
+        jam.active
+          ? `VESTIGE  ${jam.time}  · L click stops`
+          : "Flashing lights! L click again to jam",
+        34, 191, w - 68,
+      );
+      this.panelTexture.needsUpdate = true;
+      return;
+    }
     const lines = [
       "L stick walk · R stick turn / float",
       "trigger  point at silk: she may go",
       "touch silk to strum · grip to pull",
       "A moth · B call her · X red lamp",
-      "R stick click  go to her",
+      "R click go to her · L click jam",
       this.scale > 4 ? "Y  shrink into the jar" : "Y  grow back to keeper size",
     ];
     ctx.fillStyle = "#c9d6e6";

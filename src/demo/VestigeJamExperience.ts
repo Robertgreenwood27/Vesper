@@ -152,6 +152,27 @@ export class VestigeJamExperience {
     return THREE.MathUtils.clamp(this.audio.currentTime / duration, 0, 1);
   }
 
+  /** 0..1 fade between the ordinary room and the violet storm. */
+  get lightMix(): number {
+    return this.visualMix;
+  }
+
+  /** The decaying glow of the last drum hit, already faded by the mix. */
+  get pulseLevel(): number {
+    return this.beatGlow * this.visualMix;
+  }
+
+  /** The decaying lightning strike, already faded by the mix. */
+  get flashLevel(): number {
+    return this.flash * this.visualMix;
+  }
+
+  /** "1:23 / 4:44", for displays that can't see the DOM player. */
+  get timeLabel(): string {
+    const duration = Number.isFinite(this.audio.duration) ? this.audio.duration : 284.68;
+    return `${this.formatTime(this.audio.currentTime)} / ${this.formatTime(duration)}`;
+  }
+
   /** Begins loading metadata early without violating browser autoplay rules. */
   prepare(): void {
     if (this.audio.readyState === HTMLMediaElement.HAVE_NOTHING) this.audio.load();

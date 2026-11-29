@@ -355,3 +355,137 @@ export class HandWisp {
     this.sprite.scale.setScalar((0.07 + pulse * 0.07) * unit);
   }
 }
+
+// --- Storm sparks --------------------------------------------------------------
+
+/**
+ * Inside the jar during Vestige, the drums don't just flash the room: every
+ * hard hit throws a ring of violet sparks off the substrate around you, and
+ * a slow drift of embers rises through the silk for as long as the song runs.
+ */
+export class JamSparks {
+  private static readonly COUNT = 640;
+  private readonly points: THREE.Points;
+  private readonly positions: Float32Array;
+  private readonly velocities: Float32Array;
+  private readonly life: Float32Array;
+  private readonly colors: Float32Array;
+  private cursor = 0;
+  private driftDebt = 0;
+  private readonly hot = new THREE.Color(0xf2c6ff);
+  private readonly cool = new THREE.Color(0x7a2cff);
+
+  constructor(scene: THREE.Scene) {
+    const n = JamSparks.COUNT;
+    this.positions = new Float32Array(n * 3);
+    this.velocities = new Float32Array(n * 3);
+    this.life = new Float32Array(n);
+    this.colors = new Float32Array(n * 3);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(this.positions, 3).setUsage(THREE.DynamicDrawUsage));
+    geometry.setAttribute("color", new THREE.BufferAttribute(this.colors, 3).setUsage(THREE.DynamicDrawUsage));
+    this.points = new THREE.Points(
+      geometry,
+      new THREE.PointsMaterial({
+        size: 0.075,
+        map: sparkTexture(),
+        vertexColors: true,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    this.points.frustumCulled = false;
+    this.points.visible = false;
+    scene.add(this.points);
+  }
+
+  /** A ring thrown off the floor around `feet`, scaled by the hit. */
+  burst(feet: THREE.Vector3, strength: number, unit: number): void {
+    const count = Math.round(14 + strength * 34);
+    const ring = (0.6 + Math.random() * 0.5) * unit;
+    const phase = Math.random() * Math.PI * 2;
+    for (let i = 0; i < count; i += 1) {
+      const angle = phase + (i / count) * Math.PI * 2;
+      const speed = (0.9 + strength * 1.8) * unit;
+      this.spawn(
+        feet.x + Math.cos(angle) * ring,
+        feet.y + 0.04 * unit,
+        feet.z + Math.sin(angle) * ring,
+        Math.cos(angle) * speed * 0.8,
+        (0.9 + Math.random() * 1.6) * unit * (0.5 + strength),
+        Math.sin(angle) * speed * 0.8,
+        1.4 + Math.random() * 0.9,
+      );
+    }
+  }
+
+  update(dt: number, head: THREE.Vector3, unit: number, mix: number): void {
+    // Embers drift up around you for the whole song, thinning as it fades.
+    this.driftDebt += dt * 26 * mix;
+    while (this.driftDebt >= 1) {
+      this.driftDebt -= 1;
+      const angle = Math.random() * Math.PI * 2;
+      const radius = (0.5 + Math.random() * 4.5) * unit;
+      this.spawn(
+        head.x + Math.cos(angle) * radius,
+        head.y - (1.6 - Math.random() * 0.6) * unit,
+        head.z + Math.sin(angle) * radius,
+        (Math.random() - 0.5) * 0.15 * unit,
+        (0.25 + Math.random() * 0.45) * unit,
+        (Math.random() - 0.5) * 0.15 * unit,
+        3 + Math.random() * 3,
+      );
+    }
+
+    let alive = false;
+    const p = this.positions;
+    const v = this.velocities;
+    const drag = Math.exp(-dt * 1.4);
+    for (let i = 0; i < JamSparks.COUNT; i += 1) {
+      if (this.life[i] <= 0) continue;
+      this.life[i] -= dt;
+      const k = i * 3;
+      if (this.life[i] <= 0) {
+        this.colors[k] = this.colors[k + 1] = this.colors[k + 2] = 0;
+        continue;
+      }
+      alive = true;
+      v[k] *= drag;
+      v[k + 1] = v[k + 1] * drag - 0.35 * unit * dt;
+      v[k + 2] *= drag;
+      p[k] += v[k] * dt;
+      p[k + 1] += v[k + 1] * dt;
+      p[k + 2] += v[k + 2] * dt;
+      // Hot white-violet when fresh, cooling to deep violet as it dies.
+      const heat = Math.min(1, this.life[i] / 1.2);
+      const fade = Math.min(1, this.life[i] * 1.5);
+      this.colors[k] = THREE.MathUtils.lerp(this.cool.r, this.hot.r, heat) * fade;
+      this.colors[k + 1] = THREE.MathUtils.lerp(this.cool.g, this.hot.g, heat) * fade;
+      this.colors[k + 2] = THREE.MathUtils.lerp(this.cool.b, this.hot.b, heat) * fade;
+    }
+    this.points.visible = alive;
+    if (!alive) return;
+    (this.points.material as THREE.PointsMaterial).size = 0.075 * unit;
+    this.points.geometry.attributes.position.needsUpdate = true;
+    this.points.geometry.attributes.color.needsUpdate = true;
+  }
+
+  private spawn(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number): void {
+    const i = this.cursor;
+    this.cursor = (this.cursor + 1) % JamSparks.COUNT;
+    const k = i * 3;
+    this.positions[k] = x;
+    this.positions[k + 1] = y;
+    this.positions[k + 2] = z;
+    this.velocities[k] = vx;
+    this.velocities[k + 1] = vy;
+    this.velocities[k + 2] = vz;
+    this.life[i] = life;
+  }
+}
+
+function sparkTexture(): THREE.CanvasTexture {
+  return glowTexture("rgba(255,255,255,1)", "rgba(255,255,255,0.35)");
+}
