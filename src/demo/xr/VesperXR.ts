@@ -55,6 +55,8 @@ export interface VesperXRHost {
   startJam(): void;
   stopJam(): void;
   onSessionChange(active: boolean, mode: XRMode | null): void;
+  /** Set when the visitor came from somewhere (the museum): a way back, shown under the wrist panel. */
+  readonly leave?: { label: string; go(): void };
 }
 
 /** One unit is one metre at bug scale; this is how big you get when you grow. */
@@ -84,6 +86,8 @@ interface HandState {
   lastStrumAt: number;
   hoverParticle: number;
   readonly hoverPoint: THREE.Vector3;
+  /** pointing at the "back to the museum" tab on the other wrist */
+  hoverLeave: boolean;
 }
 
 export class VesperXR {
@@ -108,6 +112,8 @@ export class VesperXR {
   private framesInSession = 0;
   private time = 0;
   private panelTimer = 0;
+  private leaveTab: THREE.Mesh | null = null;
+  private readonly leaveRay = new THREE.Raycaster();
   private noticeIn = 18;
   private strumQuietFor = 0;
   private snapArmed = true;
@@ -188,6 +194,7 @@ export class VesperXR {
         lastStrumAt: 0,
         hoverParticle: -1,
         hoverPoint: new THREE.Vector3(),
+        hoverLeave: false,
       };
       ray.addEventListener("connected", (event) => {
         state.source = (event as unknown as { data: XRInputSource }).data;
@@ -203,7 +210,10 @@ export class VesperXR {
         state.selecting = true;
       });
       ray.addEventListener("selectend", () => {
-        if (state.selecting && state.hoverParticle >= 0) {
+        if (state.selecting && state.hoverLeave && this.host.leave) {
+          this.pulse(state, 0.5, 60);
+          this.host.leave.go();
+        } else if (state.selecting && state.hoverParticle >= 0) {
           this.host.suggestDestination(state.hoverPoint.clone());
           this.pulse(state, 0.35, 40);
         }
@@ -265,6 +275,36 @@ export class VesperXR {
     this.panel.rotation.set(-0.9, 0, 0);
     this.panel.renderOrder = 10;
     this.hands[0].grip.add(this.panel);
+
+    // A way back to wherever you came from: a tab under the wrist panel,
+    // pointed at with the other hand.
+    if (host.leave) {
+      const canvas = document.createElement("canvas");
+      canvas.width = 640;
+      canvas.height = 112;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.fillStyle = "rgba(6, 7, 8, 0.86)";
+        roundRect(ctx, 4, 4, canvas.width - 8, canvas.height - 8, 22);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(233, 226, 212, 0.45)";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = "#e9e2d4";
+        ctx.font = "600 34px ui-sans-serif, system-ui, sans-serif";
+        ctx.textBaseline = "middle";
+        ctx.fillText(`\u2190  ${host.leave.label}`, 32, canvas.height / 2, canvas.width - 64);
+      }
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      this.leaveTab = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.16, 0.028),
+        new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, toneMapped: false }),
+      );
+      this.leaveTab.position.set(0, -0.0735, 0.001);
+      this.leaveTab.renderOrder = 10;
+      this.panel.add(this.leaveTab);
+    }
 
     // `?eye=1` brings both visitors early, for review.
     const soon = new URLSearchParams(location.search).get("eye") === "1";
@@ -686,12 +726,25 @@ export class VesperXR {
     let shown = false;
     for (const state of this.hands) {
       state.hoverParticle = -1;
+      state.hoverLeave = false;
       if (!state.source || state.source.hand && !state.selecting) {
         state.laser.visible = false;
         continue;
       }
       const origin = state.ray.getWorldPosition(this.v1);
       const direction = this.v2.set(0, 0, -1).applyQuaternion(state.ray.getWorldQuaternion(this.q1));
+      // The way-back tab sits on the left wrist; only the other hand can point at it.
+      if (this.leaveTab && this.leaveTab.visible && state.index !== 0) {
+        this.leaveRay.set(origin, direction);
+        const hit = this.leaveRay.intersectObject(this.leaveTab, false)[0];
+        if (hit) {
+          state.hoverLeave = true;
+          state.laser.visible = true;
+          state.laser.scale.set(1, 1, hit.distance / this.scale);
+          (state.laser.material as THREE.LineBasicMaterial).opacity = 0.9;
+          continue;
+        }
+      }
       let bestAngle = POINT_TOLERANCE;
       let bestDistance = 0;
       for (let i = 0; i < store.count; i += 1) {

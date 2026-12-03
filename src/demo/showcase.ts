@@ -29,6 +29,7 @@ import { SilkRenderer } from "./SilkRenderer";
 import { SpiderDroppingSystem } from "./SpiderDroppingSystem";
 import { VestigeJamExperience } from "./VestigeJamExperience";
 import { VesperXR, type XRMode } from "./xr/VesperXR";
+import { museumReturn } from "./museumReturn";
 import {
   isGroomableLegId,
   SpiderGroomingSystem,
@@ -3773,12 +3774,33 @@ function createHeadset(): VesperXR {
     },
     stopJam: () => vestigeJam.stop(),
     onSessionChange: setHeadsetPresentation,
+    leave: returnToMuseum ? { label: "Back to the museum", go: () => location.assign(returnToMuseum) } : undefined,
   });
 }
+
+// Visitors who walked in from the Black Widow Museum get a way back.
+const returnToMuseum = museumReturn();
+if (returnToMuseum) {
+  const link = document.createElement("a");
+  link.className = "museum-return";
+  link.href = returnToMuseum;
+  link.textContent = "\u2190 Back to the museum";
+  document.body.append(link);
+}
+
+// Arriving from another WebXR page (the museum) on a browser that supports
+// WebXR navigation: the headset session is offered to us, so go straight
+// into the jar instead of asking for a button press.
+let xrGranted = false;
+navigator.xr?.addEventListener("sessiongranted", () => {
+  xrGranted = true;
+  if (xr && !xr.presenting) xr.start("vr").catch(() => undefined);
+});
 
 void VesperXR.supported().then(({ vr, ar }) => {
   if (!vr) return;
   xr = createHeadset();
+  if (xrGranted) xr.start("vr").catch(() => undefined);
   document.querySelectorAll<HTMLButtonElement>("[data-xr]").forEach((button) => {
     const mode = button.dataset.xr as XRMode;
     // Phones can do AR without a headset; only offer passthrough beside VR.
